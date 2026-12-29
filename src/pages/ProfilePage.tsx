@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type FormEvent } from 'react'
 import { apiErrorMessage, apiFieldErrors } from '../api/client'
+import { improveDescription } from '../api/ai'
 import { getProfile, updateProfile, uploadResume } from '../api/profile'
 import { Toggle } from '../components/Toggle'
 import type { ApplicantProfile, Education, WorkExperience } from '../types'
@@ -80,7 +81,20 @@ const emptyEducation = (): Education => ({
 })
 
 function normalizeProfile(profile: ApplicantProfile): ApplicantProfile {
-  return { ...profile, skills: profile.skills ?? [] }
+  return {
+    ...profile,
+    skills: profile.skills ?? [],
+    current_salary: profile.current_salary ?? null,
+    expected_salary: profile.expected_salary ?? null,
+  }
+}
+
+function salaryError(value: string | null): string {
+  if (value == null || value.trim() === '') {
+    return ''
+  }
+  const amount = Number(value)
+  return Number.isFinite(amount) && amount >= 0 ? '' : 'Enter a valid salary.'
 }
 
 function profileHasSavedData(profile: ApplicantProfile): boolean {
@@ -88,6 +102,8 @@ function profileHasSavedData(profile: ApplicantProfile): boolean {
     profile.phone.trim() ||
       profile.location.trim() ||
       profile.current_title.trim() ||
+      profile.current_salary ||
+      profile.expected_salary ||
       profile.about.trim() ||
       profile.linkedin_url.trim() ||
       profile.github_url.trim() ||
@@ -114,6 +130,12 @@ function urlError(value: string): string {
 
 function validateTab(form: ApplicantProfile, tab: ProfileTab): Record<string, string> {
   const errors: Record<string, string> = {}
+  if (tab === 'personal') {
+    const currentSalary = salaryError(form.current_salary)
+    const expectedSalary = salaryError(form.expected_salary)
+    if (currentSalary) errors.current_salary = currentSalary
+    if (expectedSalary) errors.expected_salary = expectedSalary
+  }
   if (tab === 'links') {
     const linkedin = urlError(form.linkedin_url)
     const github = urlError(form.github_url)
@@ -140,6 +162,8 @@ function tabPayload(form: ApplicantProfile, tab: ProfileTab): Partial<ApplicantP
       phone: form.phone,
       location: form.location,
       current_title: form.current_title,
+      current_salary: form.current_salary?.trim() ? form.current_salary : null,
+      expected_salary: form.expected_salary?.trim() ? form.expected_salary : null,
       about: form.about,
     }
   }
@@ -260,6 +284,7 @@ export function ProfilePage() {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
+  const [improving, setImproving] = useState('')
 
   useEffect(() => {
     if (profile.data) {
@@ -356,6 +381,60 @@ export function ProfilePage() {
   function onSubmit(event: FormEvent) {
     event.preventDefault()
     void saveCurrentTab()
+  }
+
+  async function improveAbout() {
+    if (!form) {
+      return
+    }
+    setImproving('about')
+    setError('')
+    setMessage('')
+    try {
+      const data = await improveDescription({ kind: 'about', text: form.about })
+      setForm({ ...form, about: data.text })
+      clearFieldError('about')
+      setMessage('About text updated. Review it, then save this section.')
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Unable to improve this description.'))
+    } finally {
+      setImproving('')
+    }
+  }
+
+  async function improveExperience(index: number) {
+    if (!form) {
+      return
+    }
+    const item = form.experiences[index]
+    setImproving(`experience-${index}`)
+    setError('')
+    setMessage('')
+    try {
+      const data = await improveDescription({
+        kind: 'experience',
+        text: item.description,
+        company_name: item.company_name,
+        job_title: item.job_title,
+      })
+      setForm((current) => {
+        if (!current) {
+          return current
+        }
+        return {
+          ...current,
+          experiences: current.experiences.map((experience, itemIndex) =>
+            itemIndex === index ? { ...experience, description: data.text } : experience,
+          ),
+        }
+      })
+      clearFieldError(`experiences.${index}.description`)
+      setMessage('Experience description updated. Review it, then save this section.')
+    } catch (err) {
+      setError(apiErrorMessage(err, 'Unable to improve this description.'))
+    } finally {
+      setImproving('')
+    }
   }
 
   async function goNext() {
@@ -530,6 +609,40 @@ export function ProfilePage() {
             <FieldError message={fieldErrors.current_title} />
           </label>
           <label>
+            Current salary
+            <input
+              name="current_salary"
+              className={invalidClass(fieldErrors, 'current_salary')}
+              aria-invalid={Boolean(fieldErrors.current_salary)}
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.current_salary ?? ''}
+              onChange={(e) => {
+                setForm({ ...form, current_salary: e.target.value || null })
+                clearFieldError('current_salary')
+              }}
+            />
+            <FieldError message={fieldErrors.current_salary} />
+          </label>
+          <label>
+            Expected salary
+            <input
+              name="expected_salary"
+              className={invalidClass(fieldErrors, 'expected_salary')}
+              aria-invalid={Boolean(fieldErrors.expected_salary)}
+              type="number"
+              min="0"
+              step="0.01"
+              value={form.expected_salary ?? ''}
+              onChange={(e) => {
+                setForm({ ...form, expected_salary: e.target.value || null })
+                clearFieldError('expected_salary')
+              }}
+            />
+            <FieldError message={fieldErrors.expected_salary} />
+          </label>
+          <label>
             About
             <textarea
               name="about"
@@ -543,6 +656,9 @@ export function ProfilePage() {
             />
             <FieldError message={fieldErrors.about} />
           </label>
+          <button type="button" className="ghost ai-action" onClick={() => void improveAbout()} disabled={Boolean(improving)}>
+            {improving === 'about' ? 'Improving…' : 'Improve with AI'}
+          </button>
         </>
       )}
 
@@ -703,6 +819,14 @@ export function ProfilePage() {
                 />
                 <FieldError message={fieldErrors[`experiences.${index}.description`]} />
               </div>
+              <button
+                type="button"
+                className="ghost ai-action"
+                onClick={() => void improveExperience(index)}
+                disabled={Boolean(improving)}
+              >
+                {improving === `experience-${index}` ? 'Improving…' : 'Improve with AI'}
+              </button>
               <button type="button" className="ghost" onClick={() => removeExperience(index)}>Remove</button>
             </div>
           ))}
@@ -822,7 +946,7 @@ export function ProfilePage() {
           </button>
         )}
         <button type="submit" disabled={saveMutation.isPending}>
-          {saveMutation.isPending ? 'Saving…' : message ? 'Saved' : 'Save section'}
+          {saveMutation.isPending ? 'Saving…' : message === 'Section saved.' ? 'Saved' : 'Save section'}
         </button>
         {tabIndex < TABS.length - 1 && (
           <button type="button" onClick={() => void goNext()} disabled={saveMutation.isPending}>

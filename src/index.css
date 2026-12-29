@@ -170,6 +170,11 @@ button.ghost {
   border: 1px solid var(--border);
 }
 
+.ai-action {
+  justify-self: start;
+  margin: 0.15rem 0 0.35rem;
+}
+
 button.danger { background: var(--danger); color: white; }
 
 .stats-grid {

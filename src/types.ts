@@ -56,6 +56,8 @@ export type ApplicantProfile = {
   phone: string
   location: string
   current_title: string
+  current_salary: string | null
+  expected_salary: string | null
   years_of_experience: number | null
   about: string
   linkedin_url: string
